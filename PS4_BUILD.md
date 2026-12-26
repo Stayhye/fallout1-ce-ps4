@@ -1,7 +1,13 @@
 # Fallout 1 CE PS4 build
 
-This tree uses the OpenOrbis GitHub Actions toolchain. The PS4 package is built by `.github/workflows/ps4.yml`.
+Build on **Linux x86_64**: the OpenOrbis packaging tools used by
+`os/ps4/packaging.cmake` (`PkgTool.Core`, `create-gp4`) are Linux binaries.
 
-Game data is not bundled. Install your legally obtained Fallout 1 data under `/data/fallout1/` on the PS4.
+Requirements:
+- OpenOrbis toolchain, with `OPENORBIS` (or `OO_PS4_TOOLCHAIN`) pointing at it
+- OpenOrbis SDL2 and zlib portlibs, and `libjbc.a` in `$OPENORBIS/usr/lib`
+- Optional: `ORBIS_COMPAT_DIR` for extra compat headers
 
-The PS4 CMake layer also expects the OpenOrbis SDL2/zlib portlibs provided by the toolchain environment.
+Build: `os/ps4/build.sh` (add `clean` to wipe `build-ps4/`).
+
+Game data is not bundled. Put your own copy of Fallout 1 under `/data/fallout1/` on the console.

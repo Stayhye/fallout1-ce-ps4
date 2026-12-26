@@ -80,6 +80,10 @@ $ mv app /Applications/Fallout
 
 - Use Finder (macOS Catalina and later) or iTunes (Windows and macOS Mojave or earlier) to copy `master.dat`, `critter.dat`, and `data` folder to "Fallout" app ([how-to](https://support.apple.com/HT210598)). Watch for file names - keep (or make) them lowercased (see [Configuration](#configuration)).
 
+### PS4 HEN (community port)
+
+See [PS4 HEN installation and cutscene notes](PS4_HEN_INSTALL.md) for the community [PKG](release-assets/Fallout1-PS4-HEN-cutscene-fix.pkg), game-data setup, controls, and details about the MVE video fix. The PKG contains the port only; you must supply game files from your own Fallout 1 installation.
+
 ## Configuration
 
 The main configuration file is `fallout.cfg`. There are several important settings you might need to adjust for your installation. Depending on your Fallout distribution main game assets `master.dat`, `critter.dat`, and `data` folder might be either all lowercased, or all uppercased. You can either update `master_dat`, `critter_dat`, `master_patches` and `critter_patches` settings to match your file names, or rename files to match entries in your `fallout.cfg`.

@@ -6,7 +6,7 @@
 #   - create-fself --paid 0x3800000000000011 (no authinfo)
 #   - param.sfo CATEGORY "gd" (full game application, APP_TYPE 1)
 #
-# IMPORTANT (see CLAUDE.md): the pkg bundles ONLY the engine + sce_sys +
+# IMPORTANT: the pkg bundles ONLY the engine + sce_sys +
 # sce_module assets. No game data (.dat/data/sound) is ever packaged.
 
 set(PS4_TITLE       "Fallout Community Edition")
@@ -30,6 +30,13 @@ set(PS4_ICON "${CMAKE_SOURCE_DIR}/icon0.png" CACHE FILEPATH "Custom 512x512 PS4 
 # Staged assets (icon0.png, sce_module) are copied into the pkg but aren't
 # build outputs, so DEPENDS on them — otherwise editing/dropping one won't repackage.
 file(GLOB PS4_PKG_ASSETS "${PS4_SCE_SYS_SRC}/*" "${PS4_SCE_MODULE_SRC}/*")
+file(GLOB PS4_MODULE_FILES "${PS4_SCE_MODULE_SRC}/*.prx")
+set(PS4_GP4_FILES "eboot.bin" "sce_sys/param.sfo" "sce_sys/icon0.png")
+foreach(PS4_MODULE_FILE ${PS4_MODULE_FILES})
+    get_filename_component(PS4_MODULE_NAME "${PS4_MODULE_FILE}" NAME)
+    list(APPEND PS4_GP4_FILES "sce_module/${PS4_MODULE_NAME}")
+endforeach()
+string(REPLACE ";" " " PS4_GP4_FILES "${PS4_GP4_FILES}")
 if(EXISTS "${PS4_ICON}")
     message(STATUS "PS4: using custom app icon ${PS4_ICON}")
     set(PS4_ICON_OVERRIDE COMMAND ${CMAKE_COMMAND} -E copy "${PS4_ICON}" "${PS4_PKG_DIR}/sce_sys/icon0.png")
@@ -39,9 +46,15 @@ else()
 endif()
 
 set(OPENORBIS "$ENV{OPENORBIS}")
-set(PKGTOOL "${OPENORBIS}/bin/create-fself")
-set(SFO_TOOL "${OPENORBIS}/bin/linux/PkgTool.Core")
-set(GP4_TOOL "${OPENORBIS}/bin/linux/create-gp4")
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+    set(PKGTOOL "${OPENORBIS}/bin/macos/create-fself-macos")
+    set(SFO_TOOL "${OPENORBIS}/bin/macos/PkgTool.Core")
+    set(GP4_TOOL "${OPENORBIS}/bin/macos/create-gp4")
+else()
+    set(PKGTOOL "${OPENORBIS}/bin/linux/create-fself")
+    set(SFO_TOOL "${OPENORBIS}/bin/linux/PkgTool.Core")
+    set(GP4_TOOL "${OPENORBIS}/bin/linux/create-gp4")
+endif()
 set(DOTFIX "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1")
 
 # 1. ELF -> eboot.bin (fake-self), signed like the SDL sample (paid 0x...0011).
@@ -84,10 +97,11 @@ add_custom_command(
     COMMAND ${CMAKE_COMMAND} -E make_directory "${PS4_PKG_DIR}/sce_module"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${PS4_SCE_MODULE_SRC}" "${PS4_PKG_DIR}/sce_module"
     COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_BINARY_DIR}/eboot.bin" "${PS4_PKG_DIR}/eboot.bin"
-    COMMAND "${GP4_TOOL}" -out "${PS4_PKG_DIR}/${EXECUTABLE_NAME}.gp4" --content-id "${PS4_CONTENT_ID}" --path "${PS4_PKG_DIR}"
+    COMMAND "${GP4_TOOL}" -out "${PS4_PKG_DIR}/${EXECUTABLE_NAME}.gp4" --content-id "${PS4_CONTENT_ID}" --files "${PS4_GP4_FILES}"
     COMMAND ${CMAKE_COMMAND} -E env ${DOTFIX} ${SFO_TOOL} pkg_build "${PS4_PKG_DIR}/${EXECUTABLE_NAME}.gp4" "${CMAKE_BINARY_DIR}"
     DEPENDS "${CMAKE_BINARY_DIR}/eboot.bin" "${PS4_PKG_DIR}/sce_sys/param.sfo" ${PS4_PKG_ASSETS}
     COMMENT "Building ${PS4_CONTENT_ID}.pkg"
+    WORKING_DIRECTORY "${PS4_PKG_DIR}"
     VERBATIM)
 
 add_custom_target(${EXECUTABLE_NAME}_pkg ALL

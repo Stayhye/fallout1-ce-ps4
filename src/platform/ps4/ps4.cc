@@ -9,6 +9,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <new>
 #include <unistd.h>
 
 #include <SDL.h>
@@ -16,7 +18,9 @@
 #include <orbis/libkernel.h>
 #include <orbis/SystemService.h>
 
+extern "C" {
 #include <jbc/libjbc.h>
+}
 
 #include "platform_compat.h"
 #include "platform/ps4/ps4_boot_menu.h"
@@ -74,6 +78,29 @@ extern "C" [[noreturn]] void __wrap_exit(int status)
 extern "C" [[noreturn]] void __wrap__exit(int status)
 {
     __wrap_exit(status);
+}
+
+// --- nanosleep (PS4/OpenOrbis) ----------------------------------------------
+// libc++ needs nanosleep() but the toolchain doesn't declare it (see
+// ps4_fix_math.h). Weak, so a real libc definition wins if one exists.
+extern "C" __attribute__((weak)) int nanosleep(const struct timespec* req, struct timespec* rem)
+{
+    if (req == nullptr || req->tv_sec < 0 || req->tv_nsec < 0 || req->tv_nsec >= 1000000000L) {
+        errno = EINVAL;
+        return -1;
+    }
+    unsigned long long us = (unsigned long long)req->tv_sec * 1000000ULL
+        + (unsigned long long)((req->tv_nsec + 999) / 1000);
+    while (us > 0) {
+        unsigned int chunk = us > 1000000ULL ? 1000000U : (unsigned int)us;
+        sceKernelUsleep(chunk);
+        us -= chunk;
+    }
+    if (rem != nullptr) {
+        rem->tv_sec = 0;
+        rem->tv_nsec = 0;
+    }
+    return 0;
 }
 
 // --- Early heap initialization (PS4/OpenOrbis) ------------------------------
@@ -134,6 +161,21 @@ void* sceLibcMspaceMemalign(void* mspace, size_t alignment, size_t size);
 }
 
 static void* g_ps4Mspace = nullptr;
+static void* g_ps4HeapBase = nullptr;
+static size_t g_ps4HeapSize = 0;
+
+extern "C" void* __real_malloc(size_t);
+extern "C" void* __real_calloc(size_t, size_t);
+extern "C" void* __real_realloc(void*, size_t);
+extern "C" void __real_free(void*);
+
+static bool ps4HeapOwns(const void* ptr)
+{
+    if (ptr == nullptr || g_ps4HeapBase == nullptr) return false;
+    uintptr_t address = reinterpret_cast<uintptr_t>(ptr);
+    uintptr_t base = reinterpret_cast<uintptr_t>(g_ps4HeapBase);
+    return address >= base && address - base < g_ps4HeapSize;
+}
 
 // Reserve + flexible-map + create an mspace. Tries decreasing sizes so we grab
 // the largest region the process's flexible-memory budget allows (Fallout 1
@@ -155,6 +197,8 @@ static void* ps4CreateHeap()
         }
         void* ms = sceLibcMspaceCreate("fallout1", base, len, 0);
         if (ms != nullptr) {
+            g_ps4HeapBase = base;
+            g_ps4HeapSize = len;
             ps4EarlyLog("[ps4] heap: mspace=%p size=%zuMiB\n", ms, len >> 20);
             return ms;
         }
@@ -174,31 +218,38 @@ static inline void* ps4Mspace()
 
 extern "C" void* __wrap_malloc(size_t size)
 {
-    return sceLibcMspaceMalloc(ps4Mspace(), size);
+    void* mspace = ps4Mspace();
+    return mspace != nullptr ? sceLibcMspaceMalloc(mspace, size) : __real_malloc(size);
 }
 
 extern "C" void __wrap_free(void* ptr)
 {
     if (ptr != nullptr) {
-        sceLibcMspaceFree(g_ps4Mspace, ptr);
+        if (ps4HeapOwns(ptr)) {
+            sceLibcMspaceFree(g_ps4Mspace, ptr);
+        } else {
+            __real_free(ptr);
+        }
     }
 }
 
 extern "C" void* __wrap_calloc(size_t nelem, size_t size)
 {
-    return sceLibcMspaceCalloc(ps4Mspace(), nelem, size);
+    void* mspace = ps4Mspace();
+    return mspace != nullptr ? sceLibcMspaceCalloc(mspace, nelem, size) : __real_calloc(nelem, size);
 }
 
 extern "C" void* __wrap_realloc(void* ptr, size_t size)
 {
     if (ptr == nullptr) {
-        return sceLibcMspaceMalloc(ps4Mspace(), size);
+        return __wrap_malloc(size);
     }
     if (size == 0) {
-        sceLibcMspaceFree(g_ps4Mspace, ptr);
+        __wrap_free(ptr);
         return nullptr;
     }
-    return sceLibcMspaceRealloc(ps4Mspace(), ptr, size);
+    if (!ps4HeapOwns(ptr)) return __real_realloc(ptr, size);
+    return sceLibcMspaceRealloc(g_ps4Mspace, ptr, size);
 }
 
 extern "C" void* __wrap_memalign(size_t alignment, size_t size)
@@ -226,6 +277,23 @@ extern "C" int __wrap_posix_memalign(void** memptr, size_t alignment, size_t siz
     *memptr = ptr;
     return 0;
 }
+
+// C++ containers in the game allocate through operator new. The toolchain's
+// imported operator delete frees through the system heap, which mismatches
+// those allocations. Define the delete family in the executable and route it
+// through the same ownership-aware free path used by malloc/free.
+void operator delete(void* ptr) noexcept { __wrap_free(ptr); }
+void operator delete(void* ptr, size_t) noexcept { __wrap_free(ptr); }
+void operator delete[](void* ptr) noexcept { __wrap_free(ptr); }
+void operator delete[](void* ptr, size_t) noexcept { __wrap_free(ptr); }
+void operator delete(void* ptr, const std::nothrow_t&) noexcept { __wrap_free(ptr); }
+void operator delete[](void* ptr, const std::nothrow_t&) noexcept { __wrap_free(ptr); }
+void operator delete(void* ptr, std::align_val_t) noexcept { __wrap_free(ptr); }
+void operator delete(void* ptr, size_t, std::align_val_t) noexcept { __wrap_free(ptr); }
+void operator delete[](void* ptr, std::align_val_t) noexcept { __wrap_free(ptr); }
+void operator delete[](void* ptr, size_t, std::align_val_t) noexcept { __wrap_free(ptr); }
+void operator delete(void* ptr, std::align_val_t, const std::nothrow_t&) noexcept { __wrap_free(ptr); }
+void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexcept { __wrap_free(ptr); }
 
 extern "C" void ps4HeapInit(void)
 {
@@ -735,9 +803,10 @@ bool ps4MountData()
     ps4SetDataPath(chosenPath.c_str());
 
     if (chdir(chosenPath.c_str()) == 0) {
-        char cwdBuf[512];
-        const char* cwd = getcwd(cwdBuf, sizeof(cwdBuf));
-        ps4Log("[ps4] using data dir %s (getcwd=%s)\n", chosenPath.c_str(), cwd != nullptr ? cwd : "NULL");
+        // getcwd() in OpenOrbis libc calls a libkernel NID that is not patched
+        // by GoldHEN on this firmware; the call raises PRX_NOT_RESOLVED_FUNCTION.
+        // chdir() already succeeded, so avoid the optional diagnostic call.
+        ps4Log("[ps4] using data dir %s\n", chosenPath.c_str());
 
         FILE* f = compat_fopen("master.dat", "rb");
         if (f != nullptr) {

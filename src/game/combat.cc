@@ -3940,7 +3940,7 @@ static void combat_display_hit(char* dest, size_t size, Object* critter, int dam
 {
     MessageListItem messageListItem;
     char text[40];
-    char* name;
+    const char* name;
 
     int messageId;
     if (critter == obj_dude) {
@@ -3982,11 +3982,62 @@ static void combat_display_hit(char* dest, size_t size, Object* critter, int dam
 
     messageListItem.num = messageId;
     if (message_search(&combat_message_file, &messageListItem)) {
-        if (damage <= 1) {
-            snprintf(dest, size, messageListItem.text, name);
-        } else {
-            snprintf(dest, size, messageListItem.text, name, damage);
+        // These message strings are read from game data. Avoid passing them to
+        // the platform printf implementation: on PS4, formatting a combat hit
+        // can fault inside libc while an attack animation completes.
+        if (dest == NULL || size == 0) {
+            return;
         }
+
+        if (name == NULL) {
+            name = "someone";
+        }
+
+        const char* format = messageListItem.text;
+        size_t output = 0;
+        if (format == NULL) {
+            dest[0] = '\0';
+            return;
+        }
+
+        while (*format != '\0' && output + 1 < size) {
+            if (*format == '%' && format[1] != '\0') {
+                format++;
+                if (*format == 's') {
+                    for (const char* part = name; *part != '\0' && output + 1 < size; part++) {
+                        dest[output++] = *part;
+                    }
+                    format++;
+                    continue;
+                }
+                if (*format == 'd') {
+                    char digits[12];
+                    size_t digitCount = 0;
+                    unsigned int value = damage < 0 ? (unsigned int)(-(damage + 1)) + 1 : (unsigned int)damage;
+                    do {
+                        digits[digitCount++] = (char)('0' + value % 10);
+                        value /= 10;
+                    } while (value != 0 && digitCount < sizeof(digits));
+                    if (damage < 0 && output + 1 < size) {
+                        dest[output++] = '-';
+                    }
+                    while (digitCount > 0 && output + 1 < size) {
+                        dest[output++] = digits[--digitCount];
+                    }
+                    format++;
+                    continue;
+                }
+                if (*format == '%') {
+                    dest[output++] = '%';
+                    format++;
+                    continue;
+                }
+                dest[output++] = '%';
+                continue;
+            }
+            dest[output++] = *format++;
+        }
+        dest[output] = '\0';
     }
 }
 

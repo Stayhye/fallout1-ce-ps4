@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #else
+#include <errno.h>
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -25,7 +26,46 @@
 
 #include <SDL.h>
 
+#ifdef __PS4__
+#include "platform/ps4/ps4.h"
+#endif
+
 namespace fallout {
+
+#ifndef _WIN32
+static int compat_mkdirs(const char* path, bool includeLast)
+{
+    char workPath[COMPAT_MAX_PATH];
+    if (path == NULL || strlen(path) >= sizeof(workPath)) return -1;
+    strcpy(workPath, path);
+    size_t length = strlen(workPath);
+    while (length > 1 && workPath[length - 1] == '/') workPath[--length] = '\0';
+
+    char* start = workPath + (workPath[0] == '/' ? 1 : 0);
+    for (char* p = start; ; p++) {
+        if (*p != '/' && *p != '\0') continue;
+        bool isLast = *p == '\0';
+        if (isLast && !includeLast) break;
+        char saved = *p;
+        *p = '\0';
+        if (*workPath != '\0' && strcmp(workPath, ".") != 0) {
+            if (mkdir(workPath, 0755) != 0 && errno != EEXIST) {
+                *p = saved;
+                return -1;
+            }
+            struct stat st;
+            if (stat(workPath, &st) != 0 || !S_ISDIR(st.st_mode)) {
+                *p = saved;
+                errno = ENOTDIR;
+                return -1;
+            }
+        }
+        *p = saved;
+        if (isLast) break;
+    }
+    return 0;
+}
+#endif
 
 int compat_stricmp(const char* string1, const char* string2)
 {
@@ -225,7 +265,7 @@ int compat_mkdir(const char* path)
 #ifdef _WIN32
     return mkdir(nativePath);
 #else
-    return mkdir(nativePath, 0755);
+    return compat_mkdirs(nativePath, true);
 #endif
 }
 
@@ -243,10 +283,44 @@ unsigned int compat_timeGetTime()
 FILE* compat_fopen(const char* path, const char* mode)
 {
     char nativePath[COMPAT_MAX_PATH];
+#ifdef __PS4__
+    // The PS4 working directory can report chdir() success while relative
+    // fopen/opendir calls fail after the jailbreak credential transition.
+    // Anchor game files to the selected data directory instead.
+    if (path[0] != '/') {
+        snprintf(nativePath, sizeof(nativePath), "%s/%s", PS4_DATA_PATH, path);
+    } else {
+        snprintf(nativePath, sizeof(nativePath), "%s", path);
+    }
+#else
     strcpy(nativePath, path);
+#endif
     compat_windows_path_to_native(nativePath);
     compat_resolve_path(nativePath);
-    return fopen(nativePath, mode);
+#ifndef _WIN32
+    if (mode != NULL && (strchr(mode, 'w') != NULL || strchr(mode, 'a') != NULL)) {
+        char parent[COMPAT_MAX_PATH];
+        strcpy(parent, nativePath);
+        char* sep = strrchr(parent, '/');
+        if (sep != NULL) {
+            if (sep == parent) sep[1] = '\0';
+            else *sep = '\0';
+            if (compat_mkdirs(parent, true) != 0) {
+#ifdef __PS4__
+                ps4Log("[ps4] cannot create save parent %s errno=%d\n", parent, errno);
+#endif
+                return NULL;
+            }
+        }
+    }
+#endif
+    FILE* stream = fopen(nativePath, mode);
+#ifdef __PS4__
+    if (stream == NULL && mode != NULL && (strchr(mode, 'w') != NULL || strchr(mode, 'a') != NULL)) {
+        ps4Log("[ps4] fopen for write failed: %s mode=%s errno=%d\n", nativePath, mode, errno);
+    }
+#endif
+    return stream;
 }
 
 int compat_remove(const char* path)
@@ -289,6 +363,32 @@ void compat_windows_path_to_native(char* path)
 void compat_resolve_path(char* path)
 {
 #ifndef _WIN32
+#ifdef __PS4__
+    // After the PS4 credential switch, relative directory operations can still
+    // resolve against the old working directory. Anchor every relative game
+    // path here so mkdir/remove/rename use the same root as compat_fopen.
+    if (path[0] != '/') {
+        char mappedPath[COMPAT_MAX_PATH];
+        int count = snprintf(mappedPath, sizeof(mappedPath), "%s/%s", PS4_DATA_PATH, path);
+        if (count > 0 && (size_t)count < sizeof(mappedPath)) {
+            strcpy(path, mappedPath);
+        }
+    }
+
+    // Fallout's legacy fallback patch path is rooted at /FALLOUT on Windows.
+    // On PS4, treat that virtual game root as relative to the selected data
+    // folder instead of the console filesystem root.
+    if (path[0] == '/' && strncmp(path, "/data/", 6) != 0
+        && strncmp(path, "/user/", 6) != 0
+        && strncmp(path, "/mnt/", 5) != 0
+        && strncmp(path, "/app0/", 6) != 0) {
+        char mappedPath[COMPAT_MAX_PATH];
+        int count = snprintf(mappedPath, sizeof(mappedPath), "%s%s", PS4_DATA_PATH, path);
+        if (count > 0 && (size_t)count < sizeof(mappedPath)) {
+            strcpy(path, mappedPath);
+        }
+    }
+#endif
     char* pch = path;
 
     DIR* dir;

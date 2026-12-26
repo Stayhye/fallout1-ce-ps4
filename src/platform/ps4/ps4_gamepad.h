@@ -3,7 +3,7 @@
 
 #ifdef __PS4__
 
-#include "dinput.h" // MouseData
+#include "plib/gnw/dxinput.h" // MouseData
 
 namespace fallout {
 

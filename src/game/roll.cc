@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "game/roll.h"
 
 #include <limits.h>

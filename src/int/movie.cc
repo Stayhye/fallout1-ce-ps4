@@ -11,6 +11,9 @@
 #include "int/window.h"
 #include "movie_lib.h"
 #include "platform_compat.h"
+#ifdef __PS4__
+#include "platform/ps4/ps4_video.h"
+#endif
 #include "plib/color/color.h"
 #include "plib/db/db.h"
 #include "plib/gnw/debug.h"
@@ -299,6 +302,16 @@ static void movie_MVE_ShowFrame(SDL_Surface* surface, int srcWidth, int srcHeigh
     destRect.x += winRect.ulx;
     destRect.y += winRect.uly;
 
+#ifdef __PS4__
+    // gmovie_play creates a centered 640x480 window. Movie presentation on PS4
+    // targets the full software framebuffer, so discard that window's offset
+    // and dimensions after the generic placement math above.
+    destRect.x = 0;
+    destRect.y = 0;
+    destRect.w = gSdlSurface->w;
+    destRect.h = gSdlSurface->h;
+#endif
+
     if (movieCaptureFrameFunc != NULL) {
         if (SDL_LockSurface(surface) == 0) {
             movieCaptureFrameFunc(static_cast<unsigned char*>(surface->pixels),
@@ -314,7 +327,26 @@ static void movie_MVE_ShowFrame(SDL_Surface* surface, int srcWidth, int srcHeigh
     }
 
     SDL_SetSurfacePalette(surface, gSdlSurface->format->palette);
+#ifdef __PS4__
+    if (surface->format->BytesPerPixel == 1 && gSdlSurface->format->BytesPerPixel == 1
+        && srcRect.w > 0 && srcRect.h > 0 && destRect.w > 0 && destRect.h > 0) {
+        const uint8_t* srcPixels = static_cast<const uint8_t*>(surface->pixels);
+        uint8_t* dstPixels = static_cast<uint8_t*>(gSdlSurface->pixels);
+        for (int y = 0; y < destRect.h; y++) {
+            int srcY = srcRect.y + static_cast<int>((static_cast<int64_t>(y) * srcRect.h) / destRect.h);
+            const uint8_t* srcRow = srcPixels + srcY * surface->pitch;
+            uint8_t* dstRow = dstPixels + (destRect.y + y) * gSdlSurface->pitch + destRect.x;
+            for (int x = 0; x < destRect.w; x++) {
+                int srcX = srcRect.x + static_cast<int>((static_cast<int64_t>(x) * srcRect.w) / destRect.w);
+                dstRow[x] = srcRow[srcX];
+            }
+        }
+    } else {
+        SDL_BlitScaled(surface, &srcRect, gSdlSurface, &destRect);
+    }
+#else
     SDL_BlitSurface(surface, &srcRect, gSdlSurface, &destRect);
+#endif
     SDL_BlitSurface(gSdlSurface, NULL, gSdlTextureSurface, NULL);
     renderPresent();
 }
@@ -561,6 +593,9 @@ static void cleanupMovie(int a1)
     }
 
     running = 0;
+#ifdef __PS4__
+    ps4VideoSetMoviePlayback(false);
+#endif
     movieSubRectFlag = 0;
     movieScaleFlag = 0;
     movieAlphaFlag = 0;
@@ -829,6 +864,9 @@ static int movieStart(int win, char* filePath, int (*a3)())
 
     GNWWin = win;
     running = 1;
+#ifdef __PS4__
+    ps4VideoSetMoviePlayback(true);
+#endif
     movieFlags &= ~MOVIE_EXTENDED_FLAG_0x01;
 
     if ((movieFlags & MOVIE_EXTENDED_FLAG_0x10) != 0) {

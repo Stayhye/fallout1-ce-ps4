@@ -5,6 +5,10 @@
 #include "plib/gnw/mouse.h"
 #include "plib/gnw/winmain.h"
 
+#ifdef __PS4__
+#include "platform/ps4/ps4_video.h"
+#endif
+
 namespace fallout {
 
 static bool createRenderer(int width, int height);
@@ -82,6 +86,41 @@ void GNW95_ShowRect(unsigned char* src, unsigned int srcPitch, unsigned int a3, 
 
 bool svga_init(VideoOptions* video_options)
 {
+#ifdef __PS4__
+    // The PS4 port presents the engine's software framebuffer through sceVideoOut.
+    // SDL's PS4 video driver has no OpenGL renderer, so do not create an
+    // SDL_WINDOW_OPENGL window or renderer here.
+    if (!ps4VideoInit(video_options->width, video_options->height)) {
+        return false;
+    }
+
+    gSdlSurface = SDL_CreateRGBSurface(0, video_options->width, video_options->height, 8, 0, 0, 0, 0);
+    gSdlTextureSurface = SDL_CreateRGBSurfaceWithFormat(0, video_options->width, video_options->height, 32, SDL_PIXELFORMAT_RGB888);
+    if (gSdlSurface == NULL || gSdlTextureSurface == NULL) {
+        if (gSdlSurface != NULL) { SDL_FreeSurface(gSdlSurface); gSdlSurface = NULL; }
+        if (gSdlTextureSurface != NULL) { SDL_FreeSurface(gSdlTextureSurface); gSdlTextureSurface = NULL; }
+        ps4VideoShutdown();
+        return false;
+    }
+
+    SDL_Color colors[256];
+    for (int index = 0; index < 256; index++) {
+        colors[index].r = index;
+        colors[index].g = index;
+        colors[index].b = index;
+        colors[index].a = 255;
+    }
+    SDL_SetPaletteColors(gSdlSurface->format->palette, colors, 0, 256);
+
+    scr_size.ulx = 0;
+    scr_size.uly = 0;
+    scr_size.lrx = video_options->width - 1;
+    scr_size.lry = video_options->height - 1;
+    mouse_blit_trans = NULL;
+    scr_blit = GNW95_ShowRect;
+    mouse_blit = GNW95_ShowRect;
+    return true;
+#else
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengl");
 
     if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0) {
@@ -146,10 +185,19 @@ bool svga_init(VideoOptions* video_options)
     mouse_blit = GNW95_ShowRect;
 
     return true;
+#endif
 }
 
 void svga_exit()
 {
+#ifdef __PS4__
+    if (gSdlSurface != NULL) {
+        SDL_FreeSurface(gSdlSurface);
+        gSdlSurface = NULL;
+    }
+    destroyRenderer();
+    ps4VideoShutdown();
+#else
     destroyRenderer();
 
     if (gSdlWindow != NULL) {
@@ -158,6 +206,7 @@ void svga_exit()
     }
 
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
+#endif
 }
 
 int screenGetWidth()
@@ -227,10 +276,14 @@ void handleWindowSizeChanged()
 
 void renderPresent()
 {
+#ifdef __PS4__
+    ps4VideoPresent(gSdlTextureSurface);
+#else
     SDL_UpdateTexture(gSdlTexture, NULL, gSdlTextureSurface->pixels, gSdlTextureSurface->pitch);
     SDL_RenderClear(gSdlRenderer);
     SDL_RenderCopy(gSdlRenderer, gSdlTexture, NULL, NULL);
     SDL_RenderPresent(gSdlRenderer);
+#endif
 }
 
 } // namespace fallout

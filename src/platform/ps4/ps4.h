@@ -5,7 +5,7 @@
 
 namespace fallout {
 
-// Dynamic game data path on the console (e.g. /data/fallout, /data/FalloutSonora).
+// Dynamic game data path on the console (e.g. /data/fallout1, /data/FalloutSonora).
 const char* ps4GetDataPath();
 void ps4SetDataPath(const char* path);
 #define PS4_DATA_PATH ps4GetDataPath()
@@ -15,7 +15,7 @@ void ps4SetDataPath(const char* path);
 // installed during SDL_Init) and printf (its stdout is not wired on this port).
 void ps4Log(const char* fmt, ...);
 
-// Reads [screen] resolution_x/resolution_y/scale from fallout1.cfg so the PS4
+// Reads [screen] resolution_x/resolution_y/scale from fallout.cfg so the PS4
 // bootstrap window matches the resolution the engine will use. Must run after
 // ps4MountData(). Outputs default to 640x480 / scale 1 when unset.
 void ps4ReadDisplayConfig(int* outWidth, int* outHeight, int* outScale);
@@ -57,7 +57,7 @@ enum {
     PS4_MELEE_ATTACK = 2,   // run up to the target and then attack
 };
 
-// User-tunable gamepad settings, loaded from /data/fallout/ps4_controls.cfg so
+// User-tunable gamepad settings, loaded from /data/fallout1/ps4_controls.cfg so
 // they can be edited over FTP without rebuilding. See ps4ReadControlsConfig.
 struct Ps4ControlsConfig {
     float touchSensitivity;  // DS4 touchpad base gain when moving SLOWLY (precision)
@@ -110,7 +110,7 @@ struct Ps4ControlsConfig {
 
 extern Ps4ControlsConfig g_ps4Controls;
 
-// Loads g_ps4Controls from /data/fallout/ps4_controls.cfg (writing a commented
+// Loads g_ps4Controls from /data/fallout1/ps4_controls.cfg (writing a commented
 // default template if the file doesn't exist yet). Must run after ps4MountData().
 void ps4ReadControlsConfig();
 

@@ -16,6 +16,20 @@ endif()
 
 project(${EXECUTABLE_NAME})
 
+if(PS4)
+    # Third-party targets (adecode, fpattern) are separate targets, so the
+    # OpenOrbis sysroot must be visible globally, before they are added.
+    if(NOT DEFINED ENV{OPENORBIS})
+        message(FATAL_ERROR "OPENORBIS env var not set (path to the OpenOrbis toolchain).")
+    endif()
+    set(_ps4_sys "-isystem $ENV{OPENORBIS}/include")
+    if(DEFINED ENV{ORBIS_COMPAT_DIR})
+        set(_ps4_sys "-isystem $ENV{ORBIS_COMPAT_DIR}/include ${_ps4_sys}")
+    endif()
+    set(CMAKE_C_FLAGS   "${CMAKE_C_FLAGS} ${_ps4_sys}")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -isystem $ENV{OPENORBIS}/include/c++/v1 ${_ps4_sys}")
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED YES)
 set(CMAKE_CXX_EXTENSIONS NO)
@@ -345,7 +359,11 @@ if(APPLE)
     set(MACOSX_BUNDLE_BUNDLE_VERSION "1.0.0")
 endif()
 
-if((NOT ${CMAKE_SYSTEM_NAME} MATCHES "Linux") AND (NOT ${CMAKE_SYSTEM_NAME} MATCHES "FreeBSD") AND (NOT ${CMAKE_SYSTEM_NAME} MATCHES "OpenBSD"))
+if(PS4)
+    # Set up SDL2 and PS4 target properties before consuming their variables
+    # in target_link_libraries/target_include_directories below.
+    include("${CMAKE_SOURCE_DIR}/os/ps4/ps4.cmake")
+elseif((NOT ${CMAKE_SYSTEM_NAME} MATCHES "Linux") AND (NOT ${CMAKE_SYSTEM_NAME} MATCHES "FreeBSD") AND (NOT ${CMAKE_SYSTEM_NAME} MATCHES "OpenBSD"))
     add_subdirectory("third_party/sdl2")
 else()
     find_package(SDL2)
@@ -380,6 +398,5 @@ if(APPLE)
 endif()
 
 if(PS4)
-    include("${CMAKE_SOURCE_DIR}/os/ps4/ps4.cmake")
     include("${CMAKE_SOURCE_DIR}/os/ps4/packaging.cmake")
 endif()

@@ -589,11 +589,18 @@ static int ai_find_attackers(Object* critter, Object** a2, Object** a3, Object**
 }
 
 // 0x4250C8
+#if defined(__clang__)
+__attribute__((optnone, noinline))
+#endif
 Object* ai_danger_source(Object* critter)
 {
     Object* who_hit_me;
     Object* targets[4];
     int index;
+
+    if (critter == NULL) {
+        return NULL;
+    }
 
     who_hit_me = critter->data.critter.combat.whoHitMe;
     if (who_hit_me == NULL || critter == who_hit_me) {

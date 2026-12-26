@@ -13,7 +13,7 @@ if [ "$1" = "clean" ]; then
 fi
 
 cmake -S "$ROOT" -B "$BUILD" \
-    -DCMAKE_BUILD_TYPE=Release
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
 
 cmake --build "$BUILD" --target fallout-ce_pkg -j2
 

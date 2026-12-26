@@ -55,6 +55,7 @@ set(PS4_SYSTEM_LIBRARIES
     -lSceSystemService
     -lSceUserService
     -lScePad
+    -lSceAudioOut
     -lSceVideoOut
     -lSceSysmodule
 )
@@ -78,7 +79,9 @@ target_sources(${EXECUTABLE_NAME} PUBLIC
     "src/platform/ps4/ps4_video.cc"
     "src/platform/ps4/ps4_gl_stubs.c"
 )
-target_include_directories(${EXECUTABLE_NAME} PRIVATE "src")
+target_include_directories(${EXECUTABLE_NAME} PRIVATE "src" "${OPENORBIS}/usr/include")
+target_link_directories(${EXECUTABLE_NAME} PRIVATE "${OPENORBIS}/usr/lib")
+target_link_libraries(${EXECUTABLE_NAME} ${PS4_SYSTEM_LIBRARIES})
 target_compile_options(${EXECUTABLE_NAME} PRIVATE "-include" "${CMAKE_SOURCE_DIR}/src/platform/ps4/ps4_fix_math.h")
 
 # Redirect the C++ runtime's global-destructor registration to the no-op
@@ -102,22 +105,3 @@ target_link_options(${EXECUTABLE_NAME} PRIVATE "LINKER:--wrap=_exit")
 foreach(_ps4_alloc malloc free calloc realloc memalign posix_memalign)
     target_link_options(${EXECUTABLE_NAME} PRIVATE "LINKER:--wrap=${_ps4_alloc}")
 endforeach()
-
-# Swap the toolchain's link.x for our patched copy. The stock script's
-# `.init_array : { *(.init_array); }` matches only priority-less constructors
-# and drops every `.init_array.<N>` (libc++ stream init AND our early
-# malloc_init primer in ps4.cc). Our copy gathers the sorted priority sections
-# so the crt actually runs them. See os/ps4/link.x. The --script flag lives in
-# CMAKE_EXE_LINKER_FLAGS (set by the toolchain file); rewrite it in place.
-set(_ps4_stock_linkx "--script $ENV{OPENORBIS}/link.x")
-set(_ps4_our_linkx "--script ${CMAKE_SOURCE_DIR}/os/ps4/link.x")
-if(NOT CMAKE_EXE_LINKER_FLAGS MATCHES "os/ps4/link\\.x")
-    string(REPLACE "${_ps4_stock_linkx}" "${_ps4_our_linkx}"
-        CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS}")
-endif()
-if(NOT CMAKE_EXE_LINKER_FLAGS MATCHES "os/ps4/link\\.x")
-    message(FATAL_ERROR
-        "PS4: could not substitute link.x into CMAKE_EXE_LINKER_FLAGS "
-        "(value: ${CMAKE_EXE_LINKER_FLAGS}). The priority .init_array fix "
-        "would be silently lost — aborting.")
-endif()

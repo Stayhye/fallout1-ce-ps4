@@ -33,6 +33,7 @@ struct Ps4Video {
     int      activeIdx = 0;
     int64_t  frameID = 0;
     bool     ready = false;
+    bool     moviePlayback = false;
 
     // Fill-scale lookup tables: colLut[ox] = source column for output column ox,
     // rowLut[oy] = source row for output row oy. Nearest sampling, no per-pixel
@@ -56,6 +57,28 @@ inline uint32_t toVout(uint32_t xrgb)
     // gSdlTextureSurface is SDL_PIXELFORMAT_RGB888 (0x00RRGGBB); sceVideoOut buffer
     // format 0x80000000 wants 0x80RRGGBB.
     return 0x80000000u | (xrgb & 0x00FFFFFFu);
+}
+
+inline uint32_t lerpRgb(uint32_t a, uint32_t b, uint32_t fraction)
+{
+    const uint32_t inverse = 256 - fraction;
+    const uint32_t r = ((((a >> 16) & 0xFF) * inverse + ((b >> 16) & 0xFF) * fraction + 128) >> 8) & 0xFF;
+    const uint32_t g = ((((a >> 8) & 0xFF) * inverse + ((b >> 8) & 0xFF) * fraction + 128) >> 8) & 0xFF;
+    const uint32_t bl = (((a & 0xFF) * inverse + (b & 0xFF) * fraction + 128) >> 8) & 0xFF;
+    return (r << 16) | (g << 8) | bl;
+}
+
+inline uint32_t linearPositionQ8(uint32_t outputIndex, int sourceLength, uint32_t outputLength)
+{
+    int64_t position = ((int64_t)(2 * outputIndex + 1) * sourceLength * 128) / outputLength - 128;
+    if (position < 0) {
+        position = 0;
+    }
+    const int64_t maximum = (int64_t)(sourceLength - 1) << 8;
+    if (position > maximum) {
+        position = maximum;
+    }
+    return (uint32_t)position;
 }
 
 } // namespace
@@ -232,12 +255,45 @@ void ps4VideoPresent(SDL_Surface* frame)
     const uint32_t* src = (const uint32_t*)frame->pixels;
     int srcPitch = frame->pitch / 4;
 
-    for (uint32_t oy = 0; oy < g.outH; oy++) {
-        const uint32_t* srow = src + (size_t)g.rowLut[oy] * srcPitch;
-        uint32_t* drow = fb + (size_t)oy * g.pitch;
-        const int* col = g.colLut;
+    if (g.moviePlayback) {
+        // The console output is capped at 1920x1080. Precompute center-aligned
+        // Q8 source coordinates so the movie path uses bilinear filtering while
+        // the normal game path keeps its original nearest-neighbor scaler.
+        uint32_t xMap[1920];
+        uint32_t yMap[1080];
         for (uint32_t ox = 0; ox < g.outW; ox++) {
-            drow[ox] = toVout(srow[col[ox]]);
+            xMap[ox] = linearPositionQ8(ox, g.srcW, g.outW);
+        }
+        for (uint32_t oy = 0; oy < g.outH; oy++) {
+            yMap[oy] = linearPositionQ8(oy, g.srcH, g.outH);
+        }
+
+        for (uint32_t oy = 0; oy < g.outH; oy++) {
+            const uint32_t yPosition = yMap[oy];
+            const int y0 = yPosition >> 8;
+            const int y1 = y0 + 1 < g.srcH ? y0 + 1 : y0;
+            const uint32_t fy = yPosition & 0xFF;
+            const uint32_t* row0 = src + (size_t)y0 * srcPitch;
+            const uint32_t* row1 = src + (size_t)y1 * srcPitch;
+            uint32_t* drow = fb + (size_t)oy * g.pitch;
+            for (uint32_t ox = 0; ox < g.outW; ox++) {
+                const uint32_t xPosition = xMap[ox];
+                const int x0 = xPosition >> 8;
+                const int x1 = x0 + 1 < g.srcW ? x0 + 1 : x0;
+                const uint32_t fx = xPosition & 0xFF;
+                const uint32_t top = lerpRgb(row0[x0], row0[x1], fx);
+                const uint32_t bottom = lerpRgb(row1[x0], row1[x1], fx);
+                drow[ox] = toVout(lerpRgb(top, bottom, fy));
+            }
+        }
+    } else {
+        for (uint32_t oy = 0; oy < g.outH; oy++) {
+            const uint32_t* srow = src + (size_t)g.rowLut[oy] * srcPitch;
+            uint32_t* drow = fb + (size_t)oy * g.pitch;
+            const int* col = g.colLut;
+            for (uint32_t ox = 0; ox < g.outW; ox++) {
+                drow[ox] = toVout(srow[col[ox]]);
+            }
         }
     }
 
@@ -255,6 +311,11 @@ void ps4VideoPresent(SDL_Surface* frame)
 
     g.activeIdx = (g.activeIdx + 1) % PS4_FB_COUNT;
     g.frameID++;
+}
+
+void ps4VideoSetMoviePlayback(bool enabled)
+{
+    g.moviePlayback = enabled;
 }
 
 void ps4VideoMovieOverlaySet(const void* pixels, int srcW, int srcH, SDL_Rect dst)

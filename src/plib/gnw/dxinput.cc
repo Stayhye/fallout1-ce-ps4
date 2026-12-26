@@ -1,5 +1,9 @@
 #include "plib/gnw/dxinput.h"
 
+#ifdef __PS4__
+#include "platform/ps4/ps4_gamepad.h"
+#endif
+
 namespace fallout {
 
 static bool dxinput_mouse_init();
@@ -25,6 +29,10 @@ bool dxinput_init()
         goto err;
     }
 
+#ifdef __PS4__
+    ps4GamepadOpen();
+#endif
+
     return true;
 
 err:
@@ -37,6 +45,9 @@ err:
 // 0x4E0478
 void dxinput_exit()
 {
+#ifdef __PS4__
+    ps4GamepadClose();
+#endif
     SDL_QuitSubSystem(SDL_INIT_EVENTS);
 }
 
@@ -68,6 +79,15 @@ bool dxinput_get_mouse_state(MouseData* mouseState)
     mouseState->buttons[1] = (buttons & SDL_BUTTON(SDL_BUTTON_RIGHT)) != 0;
     mouseState->wheelX = gMouseWheelDeltaX;
     mouseState->wheelY = gMouseWheelDeltaY;
+
+#ifdef __PS4__
+    int padWheelX = 0;
+    int padWheelY = 0;
+    ps4GamepadPoll(&padWheelX, &padWheelY);
+    ps4GamepadFillMouse(mouseState);
+    mouseState->wheelX += padWheelX;
+    mouseState->wheelY += padWheelY;
+#endif
 
     gMouseWheelDeltaX = 0;
     gMouseWheelDeltaY = 0;
@@ -103,7 +123,14 @@ bool dxinput_read_keyboard_buffer(KeyboardData* keyboardData)
 // 0x4E070C
 bool dxinput_mouse_init()
 {
+#ifdef __PS4__
+    // PS4 mouse movement comes from the gamepad adapter. SDL relative mode
+    // requires a video-driver mouse-warp callback, which the native PS4
+    // sceVideoOut path intentionally does not provide.
+    return true;
+#else
     return SDL_SetRelativeMouseMode(SDL_TRUE) == 0;
+#endif
 }
 
 // 0x4E078C

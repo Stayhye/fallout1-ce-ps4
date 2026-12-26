@@ -101,8 +101,15 @@ static void applyScanlines(SDL_Surface* s)
 
 // --- Controller helpers ---
 
+static SDL_GameController* g_bootController = nullptr;
+static int g_bootPadHandle = -1;
+
 static SDL_GameController* ps4OpenFirstController()
 {
+    if ((SDL_WasInit(SDL_INIT_GAMECONTROLLER) & SDL_INIT_GAMECONTROLLER) == 0) {
+        int rc = SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER);
+        ps4Log("[ps4] SDL_InitSubSystem(GAMECONTROLLER) -> %d (%s)\n", rc, SDL_GetError());
+    }
     SDL_PumpEvents();
     int joysticks = SDL_NumJoysticks();
     for (int i = 0; i < joysticks; ++i) {
@@ -119,13 +126,27 @@ static SDL_GameController* ps4OpenFirstController()
 
 static int ps4GetPadHandle()
 {
-    scePadInit();
+    int padInitRc = scePadInit();
+    int userInitRc = sceUserServiceInitialize(nullptr);
     int32_t userId = -1;
-    if (sceUserServiceGetInitialUser(&userId) == 0 && userId != -1) {
-        int handle = scePadGetHandle(userId, ORBIS_PAD_PORT_TYPE_STANDARD, 0);
+    int userRc = sceUserServiceGetInitialUser(&userId);
+    ps4Log("[ps4] pad init=%d user service init=%d get initial user=%d user=%d\n",
+        padInitRc, userInitRc, userRc, userId);
+    if (userRc == 0 && userId != -1) {
+        int handle = scePadOpen(userId, ORBIS_PAD_PORT_TYPE_STANDARD, 0, nullptr);
+        ps4Log("[ps4] scePadOpen -> %d\n", handle);
         return handle;
     }
     return -1;
+}
+
+static void ps4BootMenuInitInputInternal()
+{
+    ps4Log("[ps4] initializing boot-menu input before credential change\n");
+    g_bootPadHandle = ps4GetPadHandle();
+    g_bootController = ps4OpenFirstController();
+    ps4Log("[ps4] boot-menu input initialized: controller=%p padHandle=%d\n",
+        g_bootController, g_bootPadHandle);
 }
 
 static void ps4ReadInputState(SDL_GameController* controller, int padHandle,
@@ -526,6 +547,25 @@ static std::string ps4RunBootMenu(const std::vector<Ps4GameEntry>& entries, int 
 
 } // namespace
 
+void ps4BootMenuInitInput()
+{
+    ps4BootMenuInitInputInternal();
+}
+
+SDL_GameController* ps4BootMenuTakeController()
+{
+    SDL_GameController* controller = g_bootController;
+    g_bootController = nullptr;
+    return controller;
+}
+
+int ps4BootMenuTakePadHandle()
+{
+    int handle = g_bootPadHandle;
+    g_bootPadHandle = -1;
+    return handle;
+}
+
 std::vector<Ps4GameEntry> ps4ScanGameFolders()
 {
     std::vector<Ps4GameEntry> results;
@@ -662,8 +702,12 @@ std::string ps4SelectGameFolder()
     }
 
     // Initialize controller input once
-    SDL_GameController* controller = ps4OpenFirstController();
-    int padHandle = ps4GetPadHandle();
+    if (g_bootPadHandle < 0 && g_bootController == nullptr) {
+        // Fallback for callers that did not initialize input before mount.
+        ps4BootMenuInitInputInternal();
+    }
+    SDL_GameController* controller = g_bootController;
+    int padHandle = g_bootPadHandle;
     ps4Log("[ps4] boot selection input ready: controller=%p, padHandle=%d\n", controller, padHandle);
 
     // Check if L1 or L2 is held right now at launch
@@ -702,10 +746,8 @@ std::string ps4SelectGameFolder()
         chosenPath = ps4RunBootMenu(folders, 0, controller, padHandle);
     }
 
-    if (controller != nullptr) {
-        SDL_GameControllerClose(controller);
-        controller = nullptr;
-    }
+    // Keep the pre-jailbreak handles alive for gameplay. SDL pad access can
+    // fail when a new controller handle is opened after the credential swap.
 
     return chosenPath;
 }

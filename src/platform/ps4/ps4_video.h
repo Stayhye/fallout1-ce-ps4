@@ -24,6 +24,9 @@ void ps4VideoShutdown();
 // buffer, composite any staged movie overlay, and flip. vsync-paced.
 void ps4VideoPresent(SDL_Surface* frame);
 
+// Use bilinear output scaling while a pre-rendered movie is playing.
+void ps4VideoSetMoviePlayback(bool enabled);
+
 // Movie overlay staging (called from movie.cc in place of the SDL texture path).
 // `pixels` is ARGB8888, srcW x srcH; `dst` is in engine/logical (game-res) coords.
 void ps4VideoMovieOverlaySet(const void* pixels, int srcW, int srcH, SDL_Rect dst);
